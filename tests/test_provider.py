@@ -55,6 +55,7 @@ for command in ["rsrs remember 'body --parent aaaabbbb' --importance important",
                 "echo $(rsrs remember fact)", "npx rsrs remember fact --importance important",
                 "rsrs >out.log remember fact --importance important --force",
                 "rsrs remember combined --importance trivial --merge-ids aaaabbbb",
+                "rsrs remember fact; echo --help", "rsrs remember -- --help",
                 "rsrs update aaaabbbb --importance important",
                 'echo "$(rsrs >out remember fact --importance important)"',
                 'echo >"$(rsrs remember fact --force)"',
@@ -62,23 +63,101 @@ for command in ["rsrs remember 'body --parent aaaabbbb' --importance important",
     check("guard rejects unsafe CLI write", bool(mod.guard_memory_tool("terminal", {"command": command}, lambda p: True)))
 check("read query remember unaffected", mod.guard_memory_tool("terminal", {"command": "rsrs recall remember --titles --json"}, lambda p: False) is None)
 check("global flags write blocked", bool(mod.guard_memory_tool("terminal", {"command": "rsrs --client-only --json remember fact --importance important"}, lambda p: True)))
-check("literal valid parent permitted", mod.guard_memory_tool("terminal", {"command": "rsrs remember fact --parent aaaabbbb"}, lambda p: True) is None)
-check("invalid parent blocked", bool(mod.guard_memory_tool("terminal", {"command": "rsrs remember fact --parent aaaabbbb"}, lambda p: False)))
-check("trivial without parent permitted", mod.guard_memory_tool("terminal", {"command": "rsrs remember fact --importance trivial"}, lambda p: False) is None)
-check("valid metadata options permitted", mod.guard_memory_tool("terminal", {"command": "rsrs remember fact --parent aaaabbbb --project p --tags t --type context --summary s --emotion -1 --clear-review-at"}, lambda p: True) is None)
-check("quoted command text unaffected", mod.guard_memory_tool("terminal", {"command": "echo 'rsrs remember fact --force'"}, lambda p: False) is None)
-check("native empty parent blocked", bool(mod.guard_memory_tool("respire_remember", {"importance": "trivial", "parent": ""}, lambda p: True)))
-for command in ["rsrs remember --help", "rsrs remember diary",
-                'bash -c "rsrs recall remember --titles --json"',
-                'echo "$(rsrs --client-only recall remember)"',
+for command in ["rsrs remember fact --parent aaaabbbb",
+                "rsrs remember fact --importance trivial",
+                "rsrs remember fact --parent aaaabbbb --project p --tags t --type context --summary s --emotion -1 --clear-review-at",
+                "rsrs update aaaabbbb --importance important",
+                "rsrs remember diary",
                 'rsrs remember "CPU dropped 50%" --importance important --parent aaaabbbb',
                 'rsrs remember ">" --importance important --parent aaaabbbb']:
-    check("read help and literal CLI content permitted", mod.guard_memory_tool("terminal", {"command": command}, lambda p: True) is None)
-for name in ["memory_remember", "mcp__rsrs__memory_remember"]:
-    check("unbound memory tool blocked", bool(mod.guard_memory_tool(name, {"importance": "important", "parent": "aaaabbbb"}, lambda p: True)))
+    check("legacy writes always use provider review", bool(mod.guard_memory_tool(
+        "terminal", {"command": command}, lambda p: True, lambda target: True)))
+for command in ["rsrs remember --help", 'bash -c "rsrs recall remember --titles --json"',
+                'echo "$(rsrs --client-only recall remember)"',
+                "echo 'rsrs remember fact --force'", 'echo "rsrs remember fact --force"']:
+    check("read help and literal CLI content permitted", mod.guard_memory_tool(
+        "terminal", {"command": command}, lambda p: True) is None)
+check("native empty parent blocked", bool(mod.guard_memory_tool("respire_remember", {"importance": "trivial", "parent": ""}, lambda p: True)))
 check("bound Hermes provider permitted", mod.guard_memory_tool("respire_remember", {"importance": "important", "parent": "aaaabbbb"}, lambda p: True, provider_tool=True) is None)
-check("update with verified existing parent permitted", mod.guard_memory_tool("terminal", {"command": "rsrs update aaaabbbb --importance important"}, lambda p: True, lambda target: True) is None)
 check("native force blocked", bool(mod.guard_memory_tool("respire_remember", {"parent": "aaaabbbb", "force": True}, lambda p: True)))
+for action in ("remember", "update", "attach", "extract", "forget", "restore"):
+    for prefix in ("memory_", "rsrs_", "mcp__rsrs__memory_", "mcp__respire__memory_", "mcp__memory__"):
+        check("all unbound memory mutations blocked", bool(mod.guard_memory_tool(
+            prefix + action, {"importance": "important", "parent": "aaaabbbb", "id": "bbbbcccc"}, lambda p: True)))
+    for tool in ("terminal", "bash", "shell"):
+        for command in ("rsrs " + action + " fact", "rsrs --client-only --json " + action + " fact",
+                        'bash -c "rsrs ' + action + ' fact"', "echo $(rsrs " + action + " fact)"):
+            check("legacy mutation blocked by hook", ctx1.hooks["pre_tool_call"](
+                tool_name=tool, args={"command": command})["action"] == "block")
+for tool in ("terminal", "bash", "shell", "powershell", "exec_command"):
+    for command in ("curl -X POST http://127.0.0.1:15169/v1/memories",
+                    "curl -XPOST http://127.0.0.1:15169/v1/memories",
+                    "curl -d{} http://127.0.0.1:15169/v1/memories",
+                    "Invoke-RestMethod -Uri http://127.0.0.1:15169/v1/memories -Method POST -Body '{}'",
+                    "fetch('http://127.0.0.1:15169/v1/memories', {method: 'POST'})",
+                    '''python -c "import requests; requests.post('http://127.0.0.1:15169/v1/memories', json={})"''',
+                    '''node -e "fetch('http://127.0.0.1:15169/v1/memories', {method: 'POST'})"'''):
+        check("direct Runtime mutation blocked by hook", ctx1.hooks["pre_tool_call"](
+            tool_name=tool, args={"cmd" if tool == "exec_command" else "command": command})["action"] == "block")
+    for command in ("curl http://127.0.0.1:15169/v1/memories/aaaabbbb",
+                    "Invoke-RestMethod -Uri http://127.0.0.1:15169/v1/memories/aaaabbbb -Method GET"):
+        check("direct Runtime reads unaffected", ctx1.hooks["pre_tool_call"](
+            tool_name=tool, args={"command": command}) is None)
+for command in (
+        "xargs rsrs remember fact", "xargs -0 -I{} rsrs update aaaabbbb --content {}",
+        r"find . -exec rsrs remember {} \;", "find . -execdir rsrs forget aaaabbbb +",
+        "nice rsrs remember fact", "nice -n 5 rsrs attach aaaabbbb --parent bbbbcccc",
+        "env X=y rsrs extract fact", "env -i nice -n 5 rsrs restore aaaabbbb",
+        "echo ok; xargs rsrs remember fact", "echo ok | nice rsrs remember fact",
+        "echo ok; env X=y rsrs remember fact", "X=y /usr/bin/nice rsrs remember fact",
+        "/usr/bin/xargs /usr/local/bin/rsrs remember fact"):
+    check("wrapped legacy write blocked: " + command, bool(mod.guard_memory_tool(
+        "terminal", {"command": command}, lambda parent: True)))
+for tool in ("terminal", "bash", "shell", "powershell", "exec_command"):
+    for command in (
+            'curl -XDELETE http://127.0.0.1:15169/v1/mem"ories"/aaaabbbb',
+            "curl -X DELETE http://127.0.0.1:15169/v1/'memories'/aaaabbbb",
+            r"curl -XDELETE http://127.0.0.1:15169/v1/mem\ories/aaaabbbb",
+            'curl -d{} http://127.0.0.1:15169/v1/"dia"ry',
+            "curl -sd@payload.json http://127.0.0.1:15169/v1/memories",
+            "echo ok;curl -sd@payload.json http://127.0.0.1:15169/v1/memories",
+            "curl -sTpayload.json http://127.0.0.1:15169/v1/memories",
+            'curl -sFfile=@payload.json http://127.0.0.1:15169/v1/mem"ories"',
+            'curl -sXDELETE http://127.0.0.1:15169/v1/"memories"/aaaabbbb',
+            'curl -s"d"@payload.json http://127.0.0.1:15169/v1/memories',
+            'curl --da"ta"={} http://127.0.0.1:15169/v1/memories'):
+        check("dequoted or combined Runtime write blocked: " + command, ctx1.hooks["pre_tool_call"](
+            tool_name=tool, args={"cmd" if tool == "exec_command" else "command": command})["action"] == "block")
+for command in (
+        'curl -fsS http://127.0.0.1:15169/v1/mem"ories"/aaaabbbb',
+        "curl -I http://127.0.0.1:15169/v1/memories/aaaabbbb",
+        "xargs rsrs recall remember", r"find . -exec rsrs show aaaabbbb \;",
+        "nice rsrs remember --help", "echo ok; env X=y rsrs recall remember",
+        'echo "xargs rsrs remember fact"', 'echo "curl -sd@payload.json /v1/memories"'):
+    check("wrapped reads and literal notes allowed: " + command, mod.guard_memory_tool(
+        "terminal", {"command": command}, lambda parent: True) is None)
+
+for action in ("update", "attach"):
+    for parent_key in ("parent", "parent_id"):
+        for target, parent in (("aaaabbbb", "aaaabbbb"),
+                               ("aaaabbbb", "aaaabbbb11112222"),
+                               ("aaaabbbb11112222", "aaaabbbb")):
+            check("explicit self-parent blocked even after ID resolution", bool(mod.guard_memory_tool(
+                "respire_" + action, {"id": target, parent_key: parent, "importance": "important"},
+                lambda value: True,
+                lambda value: {"id": "aaaabbbb11112222", "parent_id": "bbbbcccc11112222"},
+                provider_tool=True)))
+        check("distinct parent allowed for reviewed mutation", mod.guard_memory_tool(
+            "respire_" + action, {"id": "aaaabbbb", parent_key: "bbbbcccc", "importance": "important"},
+            lambda value: True,
+            lambda value: {"id": value + "11112222", "parent_id": "bbbbcccc11112222"},
+            provider_tool=True) is None)
+check("promotion with an existing self-parent blocked", bool(mod.guard_memory_tool(
+    "respire_update", {"id": "aaaabbbb", "importance": "important"}, lambda value: True,
+    lambda value: {"id": "aaaabbbb11112222", "parent_id": "aaaabbbb11112222"}, provider_tool=True)))
+check("promotion with a valid existing parent allowed", mod.guard_memory_tool(
+    "respire_update", {"id": "aaaabbbb", "importance": "important"}, lambda value: True,
+    lambda value: {"id": "aaaabbbb11112222", "parent_id": "bbbbcccc11112222"}, provider_tool=True) is None)
 check("register 注册 provider", len(ctx1.providers) == 1 and ctx1.providers[0].name == "respire")
 check("register 每次 new 实例（禁单例）", ctx1.providers[0] is not ctx2.providers[0])
 check("register 注册技能 respire", ctx1.skills and ctx1.skills[0][0] == "respire"

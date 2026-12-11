@@ -28,7 +28,7 @@ def cmd_status(args):
         prov._cfg = prov._load_config()
         prov._probe = mod.probe_status(mod.Runtime())
         st = prov.get_status_config()
-        print(f"engine: {st['engine'] or '(host CLI not found)'}")
+        print(f"runtime: {st['runtime']}")
         print(f"logged_in: {st['logged_in']}")
         print(f"entries: {st['entries']}")
         print(f"probe_ok: {st['probe_ok']}")
@@ -58,19 +58,19 @@ def cmd_recall(args):
 
 
 def cmd_install_engine(args):
-    print("Install a compatible Respire CLI and Runtime from https://docs.rsrs.rs/runtime.")
-    print("Start the Runtime with the configured host service or rsrs runtime start.")
+    print("Install and unlock a compatible Respire Runtime using the host service.")
+    print("Runtime API and client setup: https://github.com/risense-ai/respire/tree/main/packages/plugin-runtime-clients")
 
 
 def register_cli(subparser) -> None:
     """Build the `hermes respire` argparse tree. Called by discover_plugin_cli_commands()."""
     subs = subparser.add_subparsers(dest="respire_command")
-    subs.add_parser("status", help="Show provider/engine status (engine path, login, entry count)")
+    subs.add_parser("status", help="Show Runtime health and memory count")
     subs.add_parser("config", help="Show $HERMES_HOME/respire.json")
     p_recall = subs.add_parser("recall", help="Run a title-tier recall against the local library")
     p_recall.add_argument("query", help="Search terms: project name + keywords")
     p_recall.add_argument("--limit", type=int, default=8, help="Top N hits (default 8)")
-    subs.add_parser("install-engine", help="Print engine (rsrs CLI) install instructions")
+    subs.add_parser("install-engine", help="Print Runtime setup instructions")
     subparser.set_defaults(func=_dispatch)
 
 

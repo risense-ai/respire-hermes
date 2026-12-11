@@ -25,7 +25,7 @@ mkdir -p dist
 rm -f "$OUT"
 
 zip -r "$OUT" \
-  __init__.py plugin.yaml cli.py README.md CHANGELOG.md LICENSE \
+  __init__.py respire_runtime.py plugin.yaml cli.py README.md CHANGELOG.md LICENSE \
   .gitignore respire.config.example.json assets skills scripts tests .github \
   -x '*__pycache__*' '*.pyc' '*.DS_Store' \
   -x 'respire/plugin.log' >/dev/null

@@ -35,68 +35,81 @@ class Provider(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("hermes_ci_provider", ROOT / "__init__.py")
         self.mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.mod)
-        self.original_json = self.mod.Runtime._json
-        fixture = patch.object(self.mod.Runtime, "_json", side_effect=self.rpc)
+        self.original_send = self.mod.Runtime._send
+        fixture = patch.object(self.mod.Runtime, "_send", side_effect=self.rpc)
         fixture.start()
         self.addCleanup(fixture.stop)
+        # Fixture credentials stay in memory and never touch the user's Runtime root.
+        env = patch.dict(os.environ, {"RSRS_DATA_DIR": str(self.home), "RSRS_RPC_TOKEN": "fixture-bearer"})
+        env.start()
+        self.addCleanup(env.stop)
         self.provider = self.mod.RespireMemoryProvider()
         self.provider._hermes_home = str(self.home)
 
-    def rpc(self, path, payload, timeout):
-        if payload is None:
-            assert path == "/api/health"
-            return {**SCOPE, "data_dir": str(self.home), "protocol_range": {"minimum": 1, "maximum": 1}}
-        assert path == "/api/rpc"
-        assert payload["scope"] == SCOPE and payload["v"] == 1
-        args = payload["args"]
-        if payload["method"] == "runtime.result":
-            assert args == [self.receipt["operation_id"]]
-            self.calls.append("runtime.result")
-            return {"v": 1, "id": payload["id"], "scope": SCOPE,
-                    "envelope": {"command": "runtime.result", "summary": {"response": self.receipt}}}
-        assert payload["method"] == "cli.exec" and args[0] == "--json"
-        command = args[1]
-        self.calls.append(command)
-        doc = {"command": command, "status": "ok"}
-        reply = {"v": 1, "id": payload["id"], "scope": SCOPE, "envelope": doc}
-        if command == "status":
-            doc["summary"] = {"workspace": "readonly" if self.mode == "readonly" else "normal"}
-        elif command == "recall":
+    def rpc(self, base, path, method="GET", body=None, timeout=None, **kwargs):
+        assert base.startswith("http://127.0.0.1:")
+        if path == "/v1/health":
+            return {**SCOPE, "status": "ready", "capabilities": None if self.mode == "wrong_identity" else ["openapi.v1"],
+                    "workspace_mode": "readonly" if self.mode == "readonly" else "normal"}
+        labels = {"/v1/memories/recall": "recall", "/v1/memories/candidates": "candidates",
+                  "/v1/memories": "remember", "/v1/diary": "diary"}
+        label = labels.get(path, path.removeprefix("/v1/"))
+        if path.startswith("/v1/memories/receipts/"):
+            label = "receipt"
+        elif path.startswith("/v1/memories/resolve?"):
+            label = "resolve"
+        elif path.startswith("/v1/memories/") and method == "GET":
+            label = "chain" if path.endswith("/chain") else "show"
+        elif path.startswith("/v1/diary?date="):
+            label = "diary-read"
+        self.calls.append(label)
+        if path == "/v1/memories/recall":
+            assert body["query"] and body["top_k"] > 0 and "expected_scope" not in body
             if self.mode == "dead":
-                raise OSError("offline")
+                raise self.mod.RuntimeErrorResponse("transport_error", "offline")
+            memory = dict(self.records[PARENT_ID])
             if self.mode == "wrong_identity":
-                reply["id"] = "unrelated"
-            doc["status"] = "skip" if self.mode == "miss" else "ok"
-            doc["details"] = [{"id": PARENT_ID, "score": 0.9, "title": "Parent"}]
-        elif command == "show":
-            entry = next(e for eid, e in self.records.items() if eid.startswith(args[2]))
-            doc.update(summary={"id": entry["id"]}, details={"entry": entry})
-        elif command == "candidates":
-            assert args[2] == "--"
-            assert timeout == 90
+                memory["id"] = "invalid"
+            return {"hits": [] if self.mode == "miss" else [{"memory": memory, "score": 0.9}]}
+        if path.startswith("/v1/memories/resolve?"):
+            from urllib.parse import parse_qs, urlsplit
+            prefix = parse_qs(urlsplit(path).query)["prefix"][0]
+            matches = [key for key in self.records if key.startswith(prefix)]
+            if len(matches) != 1:
+                raise self.mod.RuntimeErrorResponse("http_error", "ambiguous or missing", 409)
+            return {"id": matches[0]}
+        if path.startswith("/v1/memories/receipts/"):
+            assert path.endswith(self.receipt["operation_id"])
+            return self.receipt
+        if path.startswith("/v1/memories/") and method == "GET":
+            if path.endswith("/chain"):
+                return {"ancestors": [], "descendants": [], "entry": self.records[PARENT_ID]}
+            return self.records[path.rsplit("/", 1)[-1]]
+        if path == "/v1/memories/candidates":
+            assert body["content"] and "expected_scope" not in body and timeout == 90000
             if self.mode == "index_pending":
-                doc.update(status="pending", summary={"state": "index_pending"})
-            elif ENTRY_ID in self.records:
-                doc["details"] = {"merge": [{"entry": {"id": ENTRY_ID}}], "parent": []}
-            else:
-                doc["details"] = {"merge": [], "parent": []}
-        elif command == "remember":
-            doc["summary"] = {"id": ENTRY_ID}
-            assert payload["operation_id"] == payload["idempotency_key"]
-            reply.update(operation_id=payload["operation_id"], idempotency_key=payload["idempotency_key"])
-            title = args[args.index("--title") + 1]
-            body = args[-1] if self.mode != "mismatch" else "a different body"
-            importance = args[args.index("--importance") + 1]
-            if importance == "trivial":
-                body = "\u3010\u65e5\u8bb0\u30112026-11-20 09:41 " + body
-            self.records[ENTRY_ID] = {"id": ENTRY_ID, "title": title, "content": body,
-                                      "importance": importance}
-            self.receipt = reply
+                raise self.mod.RuntimeErrorResponse("http_error", "index_pending", 503)
+            return {"merge": [{"entry": {"id": ENTRY_ID}}] if ENTRY_ID in self.records else [], "parent": []}
+        if path == "/v1/memories" and method == "POST":
+            assert body["expected_scope"] == SCOPE
+            assert body["operation_id"] == body["idempotency_key"]
+            self.records[ENTRY_ID] = {"id": ENTRY_ID, "title": body["title"],
+                                      "content": body["content"] if self.mode != "mismatch" else "a different body",
+                                      "importance": body["importance"], "operation_id": body["operation_id"]}
+            self.receipt = {"operation_id": body["operation_id"], "idempotency_key": body["idempotency_key"],
+                            "outcome": "committed", "memory_id": ENTRY_ID, "committed_at": "2026-12-12T00:00:00Z"}
             if self.mode == "lost":
-                raise TimeoutError()
-        else:
-            assert command in ("prompt", "taxonomy")
-        return reply
+                raise self.mod.RuntimeErrorResponse("timeout", "response lost")
+            return self.records[ENTRY_ID]
+        if path == "/v1/diary" and method == "POST":
+            assert body["expected_scope"] == SCOPE
+            self.diary = {"id": "diary-fixture", "date": body["date"], "content": body["content"]}
+            return self.diary
+        if path.startswith("/v1/diary?date="):
+            return {"entries": [self.diary]}
+        if path == "/v1/status/light":
+            return {"memory_count": len(self.records), "diary_count": 0, "indexed_count": len(self.records), "space_id": "fixture"}
+        raise AssertionError(f"Unexpected Runtime route: {method} {path}")
 
     def test_prefetch_injects_body(self):
         self.assertIn("Parent body", self.provider.prefetch("ordinary positive control"))
@@ -154,13 +167,13 @@ class Provider(unittest.TestCase):
         receipt = self.explicit(q)
         self.assertIn("Read-back: verified", receipt)
         self.assertEqual(self.explicit(q), receipt)
-        self.assertEqual(self.calls, ["status", "prompt", "candidates", "taxonomy", "show", "remember", "show"])
+        self.assertEqual(self.calls, ["candidates", "show", "remember", "show"])
         self.assertIn("Already stored and read back", self.explicit(q, session="another-session"))
         self.assertEqual(self.calls.count("remember"), 1)
 
     def test_explicit_without_parent_does_not_write(self):
         self.assertIn("reviewed parent is required", self.explicit("remember: factual memory request"))
-        self.assertEqual(self.calls, ["status", "prompt", "candidates", "taxonomy"])
+        self.assertEqual(self.calls, ["candidates"])
 
     def test_parallel_sessions_review_same_fact_without_duplicate(self):
         q = "remember: [parent=" + PARENT_ID + "] Verified durable fact"
@@ -173,26 +186,84 @@ class Provider(unittest.TestCase):
     def test_index_pending_prevents_a_write(self):
         self.mode = "index_pending"
         result = self.explicit("remember: [parent=" + PARENT_ID + "] Fact")
-        self.assertIn("index_pending", result)
+        self.assertIn("Runtime write review failed", result)
         self.assertNotIn("remember", self.calls)
 
     def test_expired_hook_deadline_does_not_open_a_connection(self):
-        with patch.object(self.mod.Runtime, "_json", self.original_json):
+        with patch.object(self.mod.Runtime, "_send", self.original_send):
             runtime = self.mod.Runtime(deadline=0)
-            with self.assertRaises(TimeoutError):
-                runtime.bind(5)
+            with self.assertRaises(self.mod.RuntimeErrorResponse) as error:
+                runtime.connect()
+            self.assertEqual(error.exception.code, "timeout")
+            runtime = self.mod.Runtime()
+            with self.assertRaises(self.mod.RuntimeErrorResponse) as error:
+                runtime._send("http://127.0.0.1:15169", "/v1/memories/" + PARENT_ID)
+            self.assertEqual(error.exception.code, "auth_required")
+            with patch.object(self.mod._runtime.http.client, "HTTPConnection") as wire:
+                runtime.token = "fixture-bearer"
+                response = wire.return_value.getresponse.return_value
+                response.status = 200
+                response.isclosed.side_effect = [False, True]
+                response.read1.return_value = json.dumps(self.records[PARENT_ID]).encode()
+                entry = runtime._send("http://127.0.0.1:15169", "/v1/memories/" + PARENT_ID)
+                self.assertEqual(entry["id"], PARENT_ID)
+                headers = wire.return_value.request.call_args.kwargs["headers"]
+                self.assertEqual(headers["Authorization"], "Bearer fixture-bearer")
+
+    def test_owner_handshake_and_query_log_without_bearer(self):
+        directory = self.home / "runtime" / (".owner-credentials-" + SCOPE["instance_id"])
+        directory.mkdir(parents=True, mode=0o700)
+        (directory / "secret").write_bytes(bytes(range(48)))
+        (directory / "secret").chmod(0o600)
+        lease = {"access_token": "fixture-owner-lease", "token_type": "Bearer",
+                 "expires_in": 60, "scopes": ["query-log:read"]}
+        health = {**SCOPE, "status": "ready", "workspace_mode": "normal",
+                  "capabilities": ["auth.handshake.v1"]}
+        replies = iter((health, lease, health, lease, {"entries": []}))
+        with patch.object(self.mod.Runtime, "_send", self.original_send), \
+                patch.object(self.mod._runtime.http.client, "HTTPConnection") as wire, \
+                patch.object(self.mod._runtime.threading, "Timer"):
+            runtime = self.mod.Runtime()
+            runtime.url = "http://127.0.0.1:15169"
+            runtime.token = None
+            response = wire.return_value.getresponse.return_value
+            response.status = 200
+            response.isclosed.side_effect = [False, True] * 5
+            response.read1.side_effect = lambda size: json.dumps(next(replies)).encode()
+            self.assertEqual(runtime.owner_handshake(), lease)
+            self.assertEqual(runtime.query_log(), {"entries": []})
+            calls = wire.return_value.request.call_args_list
+            self.assertEqual([call.args[:2] for call in calls], [
+                ("GET", "/v1/health"), ("POST", "/v1/auth/handshake"),
+                ("GET", "/v1/health"), ("POST", "/v1/auth/handshake"), ("GET", "/v1/query-log")])
+            for index in (1, 3):
+                headers = calls[index].kwargs["headers"]
+                self.assertTrue(headers["X-Respire-Handshake-Proof"].startswith("rhp1_"))
+                self.assertNotIn("Authorization", headers)
+            self.assertEqual(calls[-1].kwargs["headers"]["Authorization"], "Bearer fixture-owner-lease")
+            self.assertIsNone(runtime.token)
+
+    def test_owner_auth_does_not_bypass_expired_deadline(self):
+        with patch.object(self.mod.Runtime, "_send", self.original_send), \
+                patch.object(self.mod._runtime.http.client, "HTTPConnection") as wire:
+            runtime = self.mod.Runtime(deadline=0)
+            for kwargs in ({"proof": "fixture-owner-proof"}, {"owner_token": "fixture-owner-lease"}):
+                with self.subTest(kwargs=kwargs), self.assertRaises(self.mod.RuntimeErrorResponse) as error:
+                    runtime._send("http://127.0.0.1:15169", "/v1/auth/handshake", **kwargs)
+                self.assertEqual(error.exception.code, "timeout")
+            wire.assert_not_called()
 
     def test_readonly_prevents_a_write(self):
         self.mode = "readonly"
         result = self.explicit("remember: [parent=" + PARENT_ID + "] Fact")
         self.assertIn("readonly", result)
-        self.assertEqual(self.calls, ["status"])
+        self.assertEqual(self.calls, [])
 
     def test_lost_write_response_uses_result_query_without_replay(self):
         self.mode = "lost"
         result = self.explicit("remember: [parent=" + PARENT_ID + "] Fact")
         self.assertIn("Read-back: verified", result)
-        self.assertEqual(self.calls[-3:], ["remember", "runtime.result", "show"])
+        self.assertEqual(self.calls[-3:], ["remember", "receipt", "show"])
         self.assertEqual(self.calls.count("remember"), 1)
 
     def test_mismatched_show_is_not_verified(self):
@@ -202,7 +273,7 @@ class Provider(unittest.TestCase):
 
     def test_tool_backed_turn_archives_a_process_diary(self):
         self.provider.sync_turn("Verify build", "The command passed.", messages=[{"role": "tool"}])
-        self.assertEqual(self.calls, ["status", "prompt", "candidates", "remember", "show"])
+        self.assertEqual(self.calls, ["candidates", "remember", "show", "diary", "diary-read"])
         self.assertIn("Task: Verify build", self.records[ENTRY_ID]["content"])
         log = json.loads((self.home / "respire" / "plugin.log").read_text().splitlines()[-1])
         self.assertEqual(log["out"], "verified")
