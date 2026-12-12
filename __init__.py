@@ -261,7 +261,7 @@ def _status_delivered(task):
 def _readback(rpc, sid: str, title: str, content: str, importance: str):
     """Verify the ID, title, and complete body without resubmitting a write."""
     try:
-        entry = read_guard_entry(rpc, sid, strict=True)
+        entry = read_guard_entry(rpc, sid, strict=True, deadline=rpc.deadline or (time.monotonic() + 8))
     except (OSError, ValueError, KeyError, TypeError, RuntimeErrorResponse):
         return "unavailable"
     if entry is None:
@@ -290,7 +290,7 @@ def write_parent_error(action, args, check_parent, check_target):
             return WRITE_BLOCK
     if action in {"update", "attach", "forget", "restore"}:
         target = args.get("id")
-        if check_target is None or not isinstance(target, str) or not _PARENT_ID.fullmatch(target):
+        if not isinstance(target, str) or not _PARENT_ID.fullmatch(target):
             return WRITE_BLOCK
         entry = check_target(target)
         if not entry:
@@ -673,10 +673,11 @@ def store_status(receipt):
 
 
 def do_show(rpc, entry_id, *, on_read=None):
-    entry = read_guard_entry(rpc, entry_id, strict=True)
+    deadline = rpc.deadline or (time.monotonic() + 8)
+    entry = read_guard_entry(rpc, entry_id, strict=True, deadline=deadline)
     if entry is None:
         return "Respire could not read that entry."
-    chain = rpc.request("GET", "/v1/memories/" + entry["id"] + "/chain")
+    chain = rpc.request("GET", "/v1/memories/" + entry["id"] + "/chain", deadline=deadline)
     lines = [f"{entry['title']} ({entry['id'][:8]})", "", entry["content"]]
     for key, label in (("ancestors", "Upstream"), ("descendants", "Downstream")):
         titles = [node["title"] for node in chain[key] if node.get("title")]
@@ -1072,7 +1073,7 @@ def register(ctx) -> None:
 
     def pre_tool_call(tool_name="", args=None, **kwargs):
         try:
-            runtime = Runtime()
+            runtime = Runtime(deadline=time.monotonic() + 9)
             reason = guard_memory_tool(tool_name, args,
                 lambda parent: parent_exists(runtime, parent),
                 lambda target: read_guard_entry(runtime, target, strict=True), provider_tool=True)
