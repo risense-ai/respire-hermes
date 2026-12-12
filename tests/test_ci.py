@@ -115,6 +115,36 @@ class Provider(unittest.TestCase):
         self.assertIn("Parent body", self.provider.prefetch("ordinary positive control"))
         self.assertEqual(self.calls, ["recall", "show"])
 
+    def test_prefetch_deadline_covers_discovery_recall_resolve_and_body(self):
+        for resolve_seconds in (2.0, 3.0):
+            with self.subTest(resolve_seconds=resolve_seconds):
+                clock = [100.0]
+                sent = []
+
+                def send(base, path, method="GET", body=None, timeout=None, **kwargs):
+                    sent.append((path, timeout))
+                    response = self.rpc(base, path, method, body, timeout, **kwargs)
+                    if path == "/v1/health":
+                        clock[0] += 1.0
+                    elif path == "/v1/memories/recall":
+                        response["hits"][0]["memory"]["id"] = PARENT_ID[:8]
+                        clock[0] += 3.0
+                    elif path.startswith("/v1/memories/resolve?"):
+                        clock[0] += resolve_seconds
+                    return response
+
+                with patch.object(self.mod.time, "monotonic", side_effect=lambda: clock[0]), \
+                        patch.object(self.mod.Runtime, "_send", self.original_send), \
+                        patch.object(self.mod.RuntimeClient, "_send", side_effect=send):
+                    text = self.provider.prefetch("ordinary positive control")
+                self.assertEqual([timeout for _, timeout in sent[:3]], [7000, 6000, 3000])
+                if resolve_seconds == 2.0:
+                    self.assertIn("Parent body", text)
+                    self.assertEqual(sent[3], ("/v1/memories/" + PARENT_ID, 1000))
+                else:
+                    self.assertIsNone(text)
+                    self.assertEqual(len(sent), 3)
+
     def test_prefetch_status_counts_without_memory_content(self):
         with patch.object(self.mod, "publish_status") as publish:
             self.assertIn("Parent body", self.provider.prefetch("ordinary positive control", session_id="private"))

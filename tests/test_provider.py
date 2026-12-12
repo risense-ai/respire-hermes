@@ -93,6 +93,10 @@ for tool in ("terminal", "bash", "shell", "powershell", "exec_command"):
     for command in ("curl -X POST http://127.0.0.1:15169/v1/memories",
                     "curl -XPOST http://127.0.0.1:15169/v1/memories",
                     "curl -d{} http://127.0.0.1:15169/v1/memories",
+                    'bash -c "curl -d{} http://127.0.0.1:15169/v1/memories"',
+                    'echo "$(curl -d{} http://127.0.0.1:15169/v1/memories)"',
+                    'sh -c "curl -Ffile=@payload.json http://127.0.0.1:15169/v1/memories"',
+                    'echo "$(curl -sTpayload.json http://127.0.0.1:15169/v1/memories)"',
                     "Invoke-RestMethod -Uri http://127.0.0.1:15169/v1/memories -Method POST -Body '{}'",
                     "fetch('http://127.0.0.1:15169/v1/memories', {method: 'POST'})",
                     '''python -c "import requests; requests.post('http://127.0.0.1:15169/v1/memories', json={})"''',
@@ -129,6 +133,11 @@ for tool in ("terminal", "bash", "shell", "powershell", "exec_command"):
         check("dequoted or combined Runtime write blocked: " + command, ctx1.hooks["pre_tool_call"](
             tool_name=tool, args={"cmd" if tool == "exec_command" else "command": command})["action"] == "block")
 for command in (
+        'bash -c "curl -fsS http://127.0.0.1:15169/v1/memories/aaaabbbb"',
+        'sh -c "curl -I http://127.0.0.1:15169/v1/memories/aaaabbbb"',
+        'echo "$(curl -fsS http://127.0.0.1:15169/v1/memories/aaaabbbb)"',
+        'echo "`curl -fsS http://127.0.0.1:15169/v1/memories/aaaabbbb`"',
+        'echo \'$(curl -d{} http://127.0.0.1:15169/v1/memories)\'',
         'curl -fsS http://127.0.0.1:15169/v1/mem"ories"/aaaabbbb',
         "curl -I http://127.0.0.1:15169/v1/memories/aaaabbbb",
         "xargs rsrs recall remember", r"find . -exec rsrs show aaaabbbb \;",
@@ -136,6 +145,133 @@ for command in (
         'echo "xargs rsrs remember fact"', 'echo "curl -sd@payload.json /v1/memories"'):
     check("wrapped reads and literal notes allowed: " + command, mod.guard_memory_tool(
         "terminal", {"command": command}, lambda parent: True) is None)
+
+for tool in ("terminal", "bash", "shell", "powershell", "exec_command"):
+    for prefix in ("FOO=bar", "env", "command", "FOO=bar env command"):
+        for output in ("echo", "printf '%s\\n'"):
+            command = f"{prefix} {output} curl -d{{}} http://127.0.0.1:15169/v1/memories"
+            check("wrapped literal Runtime note allowed: " + command, ctx1.hooks["pre_tool_call"](
+                tool_name=tool, args={"cmd" if tool == "exec_command" else "command": command}) is None)
+
+for tool in ("terminal", "bash", "shell", "exec_command"):
+    for payload in ("-d{}", "-Ffile=@payload.json", "-sTpayload.json"):
+        command = 'echo "`curl ' + payload + ' http://127.0.0.1:15169/v1/memories`"'
+        check("backtick Runtime write blocked: " + command, ctx1.hooks["pre_tool_call"](
+            tool_name=tool, args={"command": command})["action"] == "block")
+
+for tool in ("terminal", "bash", "shell", "powershell", "exec_command"):
+    for prefix in ("FOO=bar", "FOO=bar EMPTY= NOTE='two words'", "env", "env -i FOO=bar",
+                   "env -u FOO", "env --unset=FOO --", "command", "command -p", "command --",
+                   "sudo", "sudo -u root", "sudo --user=root --", "nohup",
+                   "timeout 5s", "timeout -s TERM -k 1s 5s", "timeout --signal=TERM -- 5s",
+                   "nice", "nice -n 5", "nice --adjustment=5",
+                   "FOO=bar env -i command sudo -u root nohup timeout 5s nice -n 5",
+                   "/usr/bin/env"):
+        for shell in ("bash", "sh", "dash", "zsh"):
+            for payload in ("-d{}", "-Ffile=@payload.json", "-sTpayload.json"):
+                command = f'{prefix} {shell} -c "curl {payload} http://127.0.0.1:15169/v1/memories"'
+                result = ctx1.hooks["pre_tool_call"](
+                    tool_name=tool, args={"cmd" if tool == "exec_command" else "command": command})
+                check("wrapped shell Runtime write blocked: " + command, result and result["action"] == "block")
+            command = f'{prefix} {shell} -c "curl -fsS http://127.0.0.1:15169/v1/memories/aaaabbbb"'
+            check("wrapped shell Runtime read allowed: " + command, ctx1.hooks["pre_tool_call"](
+                tool_name=tool, args={"cmd" if tool == "exec_command" else "command": command}) is None)
+for command in ('env echo \'bash -c "curl -d{} http://127.0.0.1:15169/v1/memories"\'',
+                'FOO=bar printf \'%s\\n\' \'sh -c "curl -d{} http://127.0.0.1:15169/v1/memories"\'',
+                'command -v bash -c "curl -d{} http://127.0.0.1:15169/v1/memories"',
+                'command -V sh -c "curl -d{} http://127.0.0.1:15169/v1/memories"'):
+    check("wrapped literal shell note allowed: " + command, mod.guard_memory_tool(
+        "terminal", {"command": command}, lambda parent: True) is None)
+
+for tool in ("terminal", "bash", "shell", "powershell", "exec_command"):
+    for separator in (";", "&&", "||", "|", "\n"):
+        for payload in ("-d{}", "-Tpayload.json"):
+            command = f'echo ok{separator}bash -c "curl {payload} http://127.0.0.1:15169/v1/memories"'
+            result = ctx1.hooks["pre_tool_call"](
+                tool_name=tool, args={"cmd" if tool == "exec_command" else "command": command})
+            check("later shell Runtime write blocked: " + command, result and result["action"] == "block")
+        for body in ("curl -fsS http://127.0.0.1:15169/v1/memories/aaaabbbb", "rsrs recall remember"):
+            command = f'echo ok{separator}env sudo -u root bash -c "{body}"'
+            check("later shell read allowed: " + command, ctx1.hooks["pre_tool_call"](
+                tool_name=tool, args={"cmd" if tool == "exec_command" else "command": command}) is None)
+    for body in ("curl -d{} http://127.0.0.1:15169/v1/memories", "rsrs remember fact"):
+        for command in (f'''echo "$(bash -c '{body}')"''',
+                        f'''echo "$(env sudo -u root bash -c '{body}')"''',
+                        f'''echo ok; env -S 'bash -c "{body}"' ''',
+                        f'''env --split-string='bash -c "{body}"' '''):
+            result = ctx1.hooks["pre_tool_call"](
+                tool_name=tool, args={"cmd" if tool == "exec_command" else "command": command})
+            check("quoted nested write blocked: " + command, result and result["action"] == "block")
+    for prefix in ("env -S", "env --split-string", "sudo -h host", "sudo --host=host",
+                   "sudo -p prompt", "sudo --prompt=prompt", "sudo -u user",
+                   "env -S sudo -h host -p prompt -u user"):
+        for body in ("curl -d{} http://127.0.0.1:15169/v1/memories", "rsrs remember fact"):
+            command = f'{prefix} bash -c "{body}"'
+            result = ctx1.hooks["pre_tool_call"](
+                tool_name=tool, args={"cmd" if tool == "exec_command" else "command": command})
+            check("wrapper option write blocked: " + command, result and result["action"] == "block")
+        command = f'{prefix} bash -c "curl -fsS http://127.0.0.1:15169/v1/memories/aaaabbbb"'
+        check("wrapper option read allowed: " + command, ctx1.hooks["pre_tool_call"](
+            tool_name=tool, args={"cmd" if tool == "exec_command" else "command": command}) is None)
+for command in ('''echo 'ok; bash -c "curl -d{} http://127.0.0.1:15169/v1/memories"' ''',
+                '''printf '%s' 'ok&&bash -c "curl -d{} http://127.0.0.1:15169/v1/memories"' ''',
+                '''echo '$(bash -c "curl -d{} http://127.0.0.1:15169/v1/memories")' ''',
+                '''echo "$(bash -c 'curl -fsS http://127.0.0.1:15169/v1/memories/aaaabbbb')"''',
+                '''env -S 'bash -c "curl -fsS http://127.0.0.1:15169/v1/memories/aaaabbbb"' '''):
+    check("quoted separators and nested reads allowed: " + command, mod.guard_memory_tool(
+        "terminal", {"command": command}, lambda parent: True) is None)
+
+for tool in ("terminal", "bash", "shell", "powershell", "exec_command"):
+    for prefix, quote in (("env -S ", "'"), ("env -S ", '"'),
+                          ("env --split-string=", "'"), ("env --split-string=", '"'),
+                          ("echo ok; env -S ", "'")):
+        for body in ("rsrs remember fact", "curl -d{} http://127.0.0.1:15169/v1/memories",
+                     "FOO=1 curl -Ffile=@payload.json http://127.0.0.1:15169/v1/memories"):
+            command = prefix + quote + body + quote
+            result = ctx1.hooks["pre_tool_call"](tool_name=tool, args={"command": command})
+            check("split-string direct write blocked: " + command, result and result["action"] == "block")
+        command = prefix + quote + "curl -fsS http://127.0.0.1:15169/v1/memories/aaaabbbb" + quote
+        check("split-string direct read allowed: " + command, ctx1.hooks["pre_tool_call"](
+            tool_name=tool, args={"command": command}) is None)
+    for prefix in ("busybox", "/bin/busybox", "env busybox", "echo ok; busybox"):
+        for body in ("rsrs remember fact", "curl -d{} http://127.0.0.1:15169/v1/memories"):
+            command = f'{prefix} sh -c "{body}"'
+            result = ctx1.hooks["pre_tool_call"](tool_name=tool, args={"command": command})
+            check("busybox shell write blocked: " + command, result and result["action"] == "block")
+        command = f'{prefix} sh -c "rsrs recall remember"'
+        check("busybox shell read allowed: " + command, ctx1.hooks["pre_tool_call"](
+            tool_name=tool, args={"command": command}) is None)
+    for command in (
+            "A=/v1/; B=memories; curl -d{} http://127.0.0.1:15169$A$B",
+            'A=/v1/; B=diary; curl -XPOST "http://127.0.0.1:15169${A}${B}"',
+            "A=/v1/; B=memories; wget --post-data={} http://127.0.0.1:15169$A$B",
+            "A=/v1/; B=memories; wget --post-file=payload.json http://127.0.0.1:15169$A$B"):
+        result = ctx1.hooks["pre_tool_call"](tool_name=tool, args={"command": command})
+        check("dynamic write URL blocked: " + command, result and result["action"] == "block")
+    for command in (
+            "A=/v1/; B=memories; curl -fsS http://127.0.0.1:15169$A$B",
+            "A=/v1/; B=memories; wget http://127.0.0.1:15169$A$B",
+            "echo -d{}; curl http://127.0.0.1:15169$A$B",
+            "curl -d{} https://example.com/fixed; echo http://127.0.0.1:15169$A$B"):
+        check("dynamic reads and separate segments allowed: " + command, ctx1.hooks["pre_tool_call"](
+            tool_name=tool, args={"command": command}) is None)
+for command in (
+        r'echo "\$(curl -d{} http://127.0.0.1:15169/v1/memories)"',
+        r'echo "\$(rsrs remember fact)"',
+        "echo ok # $(curl -d{} http://127.0.0.1:15169/v1/memories)",
+        "echo ok # $(rsrs remember fact)",
+        "echo ok # 'unterminated $(curl -d{} http://127.0.0.1:15169/v1/memories)",
+        'echo "# $(curl -fsS http://127.0.0.1:15169/v1/memories)"'):
+    check("escaped substitutions and comments allowed: " + command, ctx1.hooks["pre_tool_call"](
+        tool_name="terminal", args={"command": command}) is None)
+for command in (
+        'echo "# $(curl -d{} http://127.0.0.1:15169/v1/memories)"',
+        r'echo \# $(rsrs remember fact)',
+        'echo word#$(rsrs remember fact)',
+        "echo ok # harmless\ncurl -d{} http://127.0.0.1:15169/v1/memories",
+        r'echo "\\$(curl -d{} http://127.0.0.1:15169/v1/memories)"'):
+    result = ctx1.hooks["pre_tool_call"](tool_name="terminal", args={"command": command})
+    check("active substitutions and lines still blocked: " + command, result and result["action"] == "block")
 
 for action in ("update", "attach"):
     for parent_key in ("parent", "parent_id"):

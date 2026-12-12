@@ -255,7 +255,7 @@ class RuntimeClient:
             _same_scope(self.expected_scope, _scope(health))
         return health
 
-    def request(self, method, path, body=None):
+    def request(self, method, path, body=None, *, deadline=None):
         method = method.upper()
         if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
             raise RuntimeError("invalid_method", "Unsupported HTTP method")
@@ -287,6 +287,8 @@ class RuntimeClient:
             body = dict(body, expected_scope=expected)
         tier = "health" if route == "/v1/health" else unscoped_tier or ("write" if write else "recall")
         timeout = self.timeouts[tier]
+        if deadline is not None:
+            timeout = min(timeout, _remaining(deadline) * 1000)
         return self._send(self.url, path, method, body, timeout)
 
     def owner_handshake(self):
@@ -329,8 +331,8 @@ class RuntimeClient:
     def write(self, payload):
         return self.request("POST", "/v1/memories", payload)
 
-    def resolve(self, prefix):
-        return self.request("GET", "/v1/memories/resolve?prefix=" + _segment(prefix))
+    def resolve(self, prefix, *, deadline=None):
+        return self.request("GET", "/v1/memories/resolve?prefix=" + _segment(prefix), deadline=deadline)
 
     def receipt(self, operation_id):
         return self.request("GET", "/v1/memories/receipts/" + _segment(operation_id))
