@@ -541,7 +541,9 @@ def guard_memory_tool(tool_name, args, check_parent, check_target=None, provider
             has_xargs = any(w.replace("\\", "/").rsplit("/", 1)[-1].lower() == "xargs"
                             for w in words[:len(words) - len(unwrapped)])
             upstream = " | ".join(raw_segments[:idx])
-            xargs_url = has_xargs and bool(re.search(r"/v1/(?:memories|diary)\b|15169", upstream, re.I)) and (
+            xargs_target_opaque = not re.search(r"https?://", upstream, re.I) and not re.search(r"https?://", dequoted, re.I)
+            xargs_url = has_xargs and (
+                bool(re.search(r"/v1/(?:memories|diary)\b|15169", upstream, re.I)) or xargs_target_opaque) and (
                 first_exec in {"curl", "wget"} or (
                     first_exec in {"bash", "sh", "dash", "zsh", "pwsh", "powershell", "cmd", "cmd.exe"}
                     and bool(re.search(r"\b(?:curl|wget|python(?:3(?:\.\d+)?)?|node|nodejs|fetch)\b|\$|\`", dequoted, re.I))))

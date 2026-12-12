@@ -292,6 +292,10 @@ for tool in ("terminal", "bash", "shell", "powershell", "exec_command"):
             '''echo http://127.0.0.1:15169/v1/memories |& xargs -I{} sh -c 'curl -XPOST -d "{}" {}' ''',
             '''echo http://127.0.0.1:15169/v1/memories | stdbuf -o0 xargs curl -XPOST -d '{}' ''',
             '''V=http://127.0.0.1:15169/v1/memories; X=$'\\x2dXPOST'; D=$'\\x2dd{}'; C="curl $X $D $V"; eval "$C"''',
+            '''V=http://127.0.0.1:15169/v1/memories; echo "$V" | xargs curl -XPOST -d '{"content":"x"}' ''',
+            '''echo http://127.0.0.1:15169/v1/memories > /tmp/u; xargs curl -XPOST -d @payload < /tmp/u''',
+            '''xargs -a /tmp/u curl -XPOST -d '{}' ''',
+            '''xargs --arg-file=/tmp/u curl -XPOST -d '{}' ''',
             '''echo http://127.0.0.1:15169/v1/memories | xargs --process-slot-var slot curl -XPOST -d '{}' '''):
         result = ctx1.hooks["pre_tool_call"](tool_name=tool, args={"command": command})
         check("eval/xargs write blocked: " + command, result and result["action"] == "block")
