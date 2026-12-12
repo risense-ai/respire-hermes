@@ -242,13 +242,40 @@ for tool in ("terminal", "bash", "shell", "powershell", "exec_command"):
         check("busybox shell read allowed: " + command, ctx1.hooks["pre_tool_call"](
             tool_name=tool, args={"command": command}) is None)
     for command in (
+            '''V=http://127.0.0.1:15169/v1/memories; curl -X POST -d '{}' "$V"''',
+            '''V=http://127.0.0.1:15169/v1/memories; curl -X POST -d '{}' "${V}"''',
+            '''curl -X POST -d '{}' --url="$V"''',
+            '''curl -d '{}' --url "$V"''',
+            '''curl -d '{}' https://example.com/upload "$V"''',
+            '''curl -d '{}' https://example.com/upload --url "$V"''',
+            '''curl -d '{}' https://example.com/upload --url="$V"''',
+            '''curl -X POST -d '{}' "$V"''',
+            '''wget --post-data='{}' "$V"''',
             "A=/v1/; B=memories; curl -d{} http://127.0.0.1:15169$A$B",
             'A=/v1/; B=diary; curl -XPOST "http://127.0.0.1:15169${A}${B}"',
             "A=/v1/; B=memories; wget --post-data={} http://127.0.0.1:15169$A$B",
             "A=/v1/; B=memories; wget --post-file=payload.json http://127.0.0.1:15169$A$B"):
         result = ctx1.hooks["pre_tool_call"](tool_name=tool, args={"command": command})
         check("dynamic write URL blocked: " + command, result and result["action"] == "block")
+    for option in ("-o", "--output", "--cacert", "-H", "--header", "-A", "--user-agent",
+                   "-e", "--referer", "--retry-delay", "-d", "-F", "-T", "-so"):
+        for arguments in (f'{option} "$VALUE" https://example.com/upload',
+                          f'https://example.com/upload {option} "$VALUE"'):
+            command = 'curl -d @payload.json ' + arguments
+            check("external upload with variable option allowed: " + command, ctx1.hooks["pre_tool_call"](
+                tool_name=tool, args={"command": command}) is None)
     for command in (
+            'curl -d @payload.json -o "$OUT" https://example.com/upload',
+            'curl -d @payload.json --cacert "$CERT" --retry-delay "$DELAY" https://example.com/upload',
+            'V=http://127.0.0.1:15169/v1/memories; curl -fsS "$V"',
+            'curl -d @payload.json https://example.com/upload; grep -R "/v1/memories" .',
+            'grep -R "/v1/memories" .; curl -d @payload.json https://example.com/upload',
+            'curl -d @payload.json https://example.com/upload; echo "/v1/memories"',
+            'echo "/v1/memories"; curl -d @payload.json https://example.com/upload',
+            'V=http://127.0.0.1:15169/v1/memories; curl -d @payload.json https://example.com/upload',
+            'curl -d "$BODY" https://example.com/upload',
+            'curl -sd "$BODY" https://example.com/upload',
+            'wget --post-data "$BODY" https://example.com/upload',
             "A=/v1/; B=memories; curl -fsS http://127.0.0.1:15169$A$B",
             "A=/v1/; B=memories; wget http://127.0.0.1:15169$A$B",
             "echo -d{}; curl http://127.0.0.1:15169$A$B",

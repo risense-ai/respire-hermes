@@ -508,7 +508,11 @@ def guard_memory_tool(tool_name, args, check_parent, check_target=None, provider
         dequoted = " ".join(words)
         executables = {word.replace("\\", "/").rsplit("/", 1)[-1].lower() for word in words}
         dynamic_url = executables & {"curl", "wget"} and any(
-            re.match(r"(?:https?://|--url=).*[$`]", word, re.I) for word in words)
+            re.match(r"(?:https?://|--url=).*[$`]|[$`]", word, re.I)
+            and not re.fullmatch(r"-[012346aBfgGhiIjJklLMnNOpqRsSvV#:]*[dFTHoAe]|"
+                                 r"--(?:data[\w-]*|post-data|post-file|json|form|upload-file|header|"
+                                 r"output|cacert|user-agent|referer|retry-delay)", previous)
+            for previous, word in zip(words, words[1:]))
         if not dynamic_url and not re.search(r"/v1/(?:memories|diary)\b", dequoted, re.I):
             continue
         scripted = re.search(r"\b(?:python(?:3(?:\.\d+)?)?|node|nodejs|fetch)\b", dequoted, re.I)
