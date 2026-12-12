@@ -343,6 +343,10 @@ def _shell_segments(command):
     return re.findall(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\[^\r\n]|[^;&|\r\n'"\\])+""", command)
 
 
+def _shell_pipelines(command):
+    return re.findall(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\[^\r\n]|(?<!\|)\|(?!\|)&?|[^;&|\r\n'"\\])+""", command)
+
+
 def _unwrap_shell_words(words):
     import shlex
 
@@ -353,6 +357,11 @@ def _unwrap_shell_words(words):
         "sudo": ("-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt"),
         "timeout": ("-s", "--signal", "-k", "--kill-after"),
         "nice": ("-n", "--adjustment"),
+        "stdbuf": ("-i", "-o", "-e", "--input", "--output", "--error"),
+        "time": ("-p", "-f", "--format", "-o", "--output"),
+        "xargs": ("-I", "-i", "-l", "-n", "-L", "-P", "-R", "-S", "-J", "-d", "-E", "-s", "-a",
+                  "--replace", "--max-args", "--max-lines", "--max-procs", "--delimiter", "--eof",
+                  "--max-chars", "--arg-file", "--process-slot-var"),
     }
     start = 0
     while start < len(words):
@@ -394,6 +403,8 @@ def _shell_bodies(command, powershell=False):
     for segment in _shell_segments(command):
         words, bodies = _unwrap_shell_words(shlex.split(segment, posix=True))
         nested.extend(bodies)
+        if len(words) >= 2 and words[0].lower() == "eval":
+            nested.append(" ".join(words[1:]))
         if words and words[0].replace("\\", "/").rsplit("/", 1)[-1].lower() in {
                 "bash", "sh", "dash", "zsh", "pwsh", "powershell", "cmd", "cmd.exe"}:
             nested.extend(words[1:])
@@ -494,35 +505,56 @@ def guard_memory_tool(tool_name, args, check_parent, check_target=None, provider
         return WRITE_BLOCK
     # shortcut: opaque scripts/aliases need Runtime admission; inspect visible Shell text only.
     try:
-        segments = [shlex.split(segment, posix=True) for segment in _shell_segments(command)]
+        pipelines = [(_shell_segments(pipeline), [shlex.split(segment, posix=True) for segment in _shell_segments(pipeline)])
+                     for pipeline in _shell_pipelines(command)]
     except ValueError:
         return WRITE_BLOCK
+    non_echo = " ".join(
+        " ".join(words) for _, segs in pipelines for words in segs
+        if words and words[0].replace("\\", "/").rsplit("/", 1)[-1].lower() not in {"echo", "printf"})
     for body in _shell_bodies(command, powershell=name == "powershell"):
         blocked = guard_memory_tool(name, {"command": body}, check_parent, check_target)
         if blocked:
             return blocked
-    for words in segments:
-        unwrapped, _ = _unwrap_shell_words(words)
-        if not unwrapped or unwrapped[0].lower() in {"echo", "printf"}:
-            continue
-        dequoted = " ".join(words)
-        executables = {word.replace("\\", "/").rsplit("/", 1)[-1].lower() for word in words}
-        dynamic_url = executables & {"curl", "wget"} and any(
-            re.match(r"(?:https?://|--url=).*[$`]|[$`]", word, re.I)
-            and not re.fullmatch(r"-[012346aBfgGhiIjJklLMnNOpqRsSvV#:]*[dFTHoAe]|"
-                                 r"--(?:data[\w-]*|post-data|post-file|json|form|upload-file|header|"
-                                 r"output|cacert|user-agent|referer|retry-delay)", previous)
-            for previous, word in zip(words, words[1:]))
-        if not dynamic_url and not re.search(r"/v1/(?:memories|diary)\b", dequoted, re.I):
-            continue
-        scripted = re.search(r"\b(?:python(?:3(?:\.\d+)?)?|node|nodejs|fetch)\b", dequoted, re.I)
-        # Only curl flags without an argument can precede a payload flag in a cluster.
-        mutation = any(re.match(r"-[012346aBfgGhiIjJklLMnNOpqRsSvV#:]*[dFT]", word) for word in words) or re.search(
-            r"\b(?:POST|PUT|PATCH|DELETE)\b|--(?:data[\w-]*|post-data|post-file|json|form|upload-file)\b|"
-            r"(?:^|\s)-[A-Za-z]*X\s*(?:POST|PUT|PATCH|DELETE)\b|"
-            r"-(?:Body|InFile)\b", dequoted, re.I)
-        if scripted or mutation:
-            return WRITE_BLOCK + " Direct Shell writes cannot bind the reviewed Runtime scope; use the Respire provider."
+    for raw_segments, segments in pipelines:
+        for idx, words in enumerate(segments):
+            unwrapped, _ = _unwrap_shell_words(words)
+            if not unwrapped or unwrapped[0].lower() in {"echo", "printf"}:
+                continue
+            dequoted = " ".join(unwrapped)
+            first_exec = unwrapped[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+            if (first_exec == "eval" and any(re.search(r"[$`]", w) for w in unwrapped[1:])
+                    and re.search(r"/v1/(?:memories|diary)\b|15169", non_echo, re.I)
+                    and (re.search(r"-[012346aBfgGhiIjJklLMnNOpqRsSvV#:]*[dFTX]", non_echo)
+                         or re.search(
+                             r"\b(?:POST|PUT|PATCH|DELETE|python(?:3(?:\.\d+)?)?|node|nodejs|fetch)\b|"
+                             r"--(?:data[\w-]*|post-data|post-file|json|form|upload-file)\b", non_echo, re.I)
+                         or re.search(r"\bcurl\s+\$", non_echo, re.I))):
+                return WRITE_BLOCK + " Direct Shell writes cannot bind the reviewed Runtime scope; use the Respire provider."
+            executables = {word.replace("\\", "/").rsplit("/", 1)[-1].lower() for word in unwrapped}
+            dynamic_url = executables & {"curl", "wget"} and any(
+                re.match(r"(?:https?://|--url=).*[$`]|[$`]", word, re.I)
+                and not re.fullmatch(r"-[012346aBfgGhiIjJklLMnNOpqRsSvV#:]*[dFTHoAe]|"
+                                     r"--(?:data[\w-]*|post-data|post-file|json|form|upload-file|header|"
+                                     r"output|cacert|user-agent|referer|retry-delay)", previous)
+                for previous, word in zip(unwrapped, unwrapped[1:]))
+            has_xargs = any(w.replace("\\", "/").rsplit("/", 1)[-1].lower() == "xargs"
+                            for w in words[:len(words) - len(unwrapped)])
+            upstream = " | ".join(raw_segments[:idx])
+            xargs_url = has_xargs and bool(re.search(r"/v1/(?:memories|diary)\b|15169", upstream, re.I)) and (
+                first_exec in {"curl", "wget"} or (
+                    first_exec in {"bash", "sh", "dash", "zsh", "pwsh", "powershell", "cmd", "cmd.exe"}
+                    and bool(re.search(r"\b(?:curl|wget|python(?:3(?:\.\d+)?)?|node|nodejs|fetch)\b|\$|\`", dequoted, re.I))))
+            if not dynamic_url and not xargs_url and not re.search(r"/v1/(?:memories|diary)\b", dequoted, re.I):
+                continue
+            scripted = re.search(r"\b(?:python(?:3(?:\.\d+)?)?|node|nodejs|fetch)\b", dequoted, re.I)
+            # Only curl flags without an argument can precede a payload flag in a cluster.
+            mutation = any(re.match(r"-[012346aBfgGhiIjJklLMnNOpqRsSvV#:]*[dFT]", word) for word in unwrapped) or re.search(
+                r"\b(?:POST|PUT|PATCH|DELETE)\b|--(?:data[\w-]*|post-data|post-file|json|form|upload-file)\b|"
+                r"(?:^|\s)-[A-Za-z]*X\s*(?:POST|PUT|PATCH|DELETE)\b|"
+                r"-(?:Body|InFile)\b", dequoted, re.I)
+            if scripted or mutation:
+                return WRITE_BLOCK + " Direct Shell writes cannot bind the reviewed Runtime scope; use the Respire provider."
     return None
 
 

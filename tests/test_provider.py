@@ -282,6 +282,52 @@ for tool in ("terminal", "bash", "shell", "powershell", "exec_command"):
             "curl -d{} https://example.com/fixed; echo http://127.0.0.1:15169$A$B"):
         check("dynamic reads and separate segments allowed: " + command, ctx1.hooks["pre_tool_call"](
             tool_name=tool, args={"command": command}) is None)
+for tool in ("terminal", "bash", "shell", "powershell", "exec_command"):
+    for command in (
+            '''V=http://127.0.0.1:15169/v1/memories; eval "curl -XPOST -d '{}' $V"''',
+            '''V=http://127.0.0.1:15169/v1/memories; C="curl -XPOST -d '{}' $V"; eval "$C"''',
+            '''V=http://127.0.0.1:15169/v1/diary; eval 'wget --post-data={} "$V"' ''',
+            '''eval 'rsrs remember fact' ''',
+            '''echo http://127.0.0.1:15169/v1/memories | xargs -I{} sh -c 'curl -XPOST -d "{}" {}' ''',
+            '''echo http://127.0.0.1:15169/v1/memories |& xargs -I{} sh -c 'curl -XPOST -d "{}" {}' ''',
+            '''echo http://127.0.0.1:15169/v1/memories | stdbuf -o0 xargs curl -XPOST -d '{}' ''',
+            '''V=http://127.0.0.1:15169/v1/memories; X=$'\\x2dXPOST'; D=$'\\x2dd{}'; C="curl $X $D $V"; eval "$C"''',
+            '''echo http://127.0.0.1:15169/v1/memories | xargs --process-slot-var slot curl -XPOST -d '{}' '''):
+        result = ctx1.hooks["pre_tool_call"](tool_name=tool, args={"command": command})
+        check("eval/xargs write blocked: " + command, result and result["action"] == "block")
+    for prefix in ("xargs", "/usr/bin/xargs", "env sudo -u root xargs"):
+        for option in ("", "-I {}", "-I{}", "-n 1", "-n1", "-L 1", "-P 2", "-d ,",
+                       "-E EOF", "-0 -r -t", "--replace={}", "--replace {}",
+                       "--max-args 1", "--max-args=1", "--"):
+            for target in ("http://127.0.0.1:15169/v1/memories", "/v1/diary", "15169"):
+                for payload in ("curl -XPOST -d '{}'", "curl --data-binary=@payload.json",
+                                "curl -sTpayload.json", "wget --post-data='{}'"):
+                    command = f"echo '{target}' | {prefix} {option} {payload}"
+                    result = ctx1.hooks["pre_tool_call"](tool_name=tool, args={"command": command})
+                    check("xargs Runtime write blocked: " + command, result and result["action"] == "block")
+            command = f"echo http://127.0.0.1:15169/v1/memories | {prefix} {option} curl -fsS"
+            check("xargs Runtime read allowed: " + command, ctx1.hooks["pre_tool_call"](
+                tool_name=tool, args={"command": command}) is None)
+    for command in (
+            'curl -d @payload.json https://example.com/upload; grep -R "/v1/memories" .',
+            'curl -d @payload.json -o "$OUT" https://example.com/upload',
+            "echo https://example.com/upload | xargs -n 1 curl -d @payload.json",
+            "echo http://127.0.0.1:15169/v1/memories | xargs -I {} curl -fsS {}",
+            "echo /v1/diary | xargs --max-args=1 wget",
+            "echo http://127.0.0.1:15169/v1/memories | xargs echo curl -d{}",
+            '''eval 'curl -fsS http://127.0.0.1:15169/v1/memories' ''',
+            '''eval 'curl -d @payload.json -o "$OUT" https://example.com/upload' ''',
+            '''echo 'eval "curl -d{} http://127.0.0.1:15169/v1/memories"' ''',
+            "echo harmless | xargs curl -d{} https://example.com/upload # /v1/memories 15169",
+            "echo https://example.com/upload | xargs curl -d @payload.json; echo /v1/memories",
+            "echo https://example.com/upload | xargs curl -d @payload.json; echo 15169",
+            "echo http://127.0.0.1:15169/v1/memories | xargs -I{} sh -c 'curl -fsS {}'",
+            "echo https://example.com/upload | xargs curl -d @payload.json | grep /v1/memories",
+            '''V=http://127.0.0.1:15169/v1/memories; C="curl -fsS $V"; eval "$C"; echo POST; echo /v1/memories''',
+            '''V=http://127.0.0.1:15169/v1/memories; C="curl -fsS $V"; eval "$C"'''):
+        check("eval reads and unrelated uploads allowed: " + command, ctx1.hooks["pre_tool_call"](
+            tool_name=tool, args={"command": command}) is None)
+
 for command in (
         r'echo "\$(curl -d{} http://127.0.0.1:15169/v1/memories)"',
         r'echo "\$(rsrs remember fact)"',
