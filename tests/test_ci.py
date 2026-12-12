@@ -100,6 +100,8 @@ class Provider(unittest.TestCase):
                             "outcome": "committed", "memory_id": ENTRY_ID, "committed_at": "2026-12-12T00:00:00Z"}
             if self.mode == "lost":
                 raise self.mod.RuntimeErrorResponse("timeout", "response lost")
+            if self.mode == "lost_5xx":
+                raise self.mod.RuntimeErrorResponse("http_error", "bad gateway", 502)
             return self.records[ENTRY_ID]
         if path == "/v1/diary" and method == "POST":
             assert body["expected_scope"] == SCOPE
@@ -291,6 +293,13 @@ class Provider(unittest.TestCase):
 
     def test_lost_write_response_uses_result_query_without_replay(self):
         self.mode = "lost"
+        result = self.explicit("remember: [parent=" + PARENT_ID + "] Fact")
+        self.assertIn("Read-back: verified", result)
+        self.assertEqual(self.calls[-3:], ["remember", "receipt", "show"])
+        self.assertEqual(self.calls.count("remember"), 1)
+
+    def test_5xx_write_response_uses_result_query_without_replay(self):
+        self.mode = "lost_5xx"
         result = self.explicit("remember: [parent=" + PARENT_ID + "] Fact")
         self.assertIn("Read-back: verified", result)
         self.assertEqual(self.calls[-3:], ["remember", "receipt", "show"])

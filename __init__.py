@@ -340,11 +340,11 @@ def _without_shell_comments(command):
 
 
 def _shell_segments(command):
-    return re.findall(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\[^\r\n]|[^;&|\r\n'"\\])+""", command)
+    return re.findall(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\[^\r\n]|[^;&|()\r\n'"\\])+""", command)
 
 
 def _shell_pipelines(command):
-    return re.findall(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\[^\r\n]|(?<!\|)\|(?!\|)&?|[^;&|\r\n'"\\])+""", command)
+    return re.findall(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\[^\r\n]|(?<!\|)\|(?!\|)&?|[^;&|()\r\n'"\\])+""", command)
 
 
 def _unwrap_shell_words(words):
@@ -628,7 +628,9 @@ def do_store(rpc, content, title="", importance="important", parent=None, force=
         try:
             doc = rpc.write(payload)
         except RuntimeErrorResponse as exc:
-            if exc.code not in {"timeout", "transport_error", "invalid_json"}:
+            ambiguous = exc.code in {"timeout", "transport_error", "invalid_json"} or (
+                exc.code == "http_error" and (exc.status is None or exc.status >= 500))
+            if not ambiguous:
                 return f"Nothing was written. Runtime rejected the write ({exc.code})."
             receipt = rpc.receipt(operation)
             if (receipt["operation_id"] != operation or receipt["idempotency_key"] != operation

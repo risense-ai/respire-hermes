@@ -300,6 +300,7 @@ for tool in ("terminal", "bash", "shell", "powershell", "exec_command"):
             '''time -p curl -d{} http://127.0.0.1:15169/v1/memories''',
             '''V=http://127.0.0.1:15169/v1/memories; echo "$V" | xargs -I{} sh -c 'curl -d x {}' ''',
             '''V=http://127.0.0.1:15169/v1/memories; echo "https://example.com" "$V" | xargs curl -XPOST -d '{}' ''',
+            '''U=http://127.0.0.1:15169/v1/memories; (curl -XPOST -d x "$U")''',
             '''echo http://127.0.0.1:15169/v1/memories | xargs --process-slot-var slot curl -XPOST -d '{}' '''):
         result = ctx1.hooks["pre_tool_call"](tool_name=tool, args={"command": command})
         check("eval/xargs write blocked: " + command, result and result["action"] == "block")
