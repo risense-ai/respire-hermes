@@ -50,7 +50,7 @@ def verify_zip(data: bytes, tag: str, sha: str) -> None:
         provider = archive.read('__init__.py').decode('utf-8')
         if not re.search(r'^VERSION = "' + re.escape(tag) + r'"$', provider, re.M):
             raise ValueError('Tag does not match provider VERSION')
-        for required in ('cli.py','LICENSE','README.md','skills/respire/SKILL.md','respire.config.example.json'):
+        for required in ('cli.py','respire_runtime.py','LICENSE','README.md','skills/respire/SKILL.md','respire.config.example.json'):
             archive.read(required)
 
 
@@ -100,7 +100,7 @@ def prepare() -> None:
     out.mkdir(exist_ok=False)
     timestamp = command('git', 'show', '-s', '--format=%ct', sha)
     filename = archive_name(tag, timestamp)
-    data = subprocess.check_output(['git','archive','--format=zip',sha]+['__init__.py', 'plugin.yaml', 'cli.py', 'README.md', 'CHANGELOG.md', 'LICENSE', '.gitignore', 'respire.config.example.json', 'assets', 'skills', 'scripts', 'tests', '.github'])
+    data = subprocess.check_output(['git','archive','--format=zip',sha]+['__init__.py', 'respire_runtime.py', 'plugin.yaml', 'cli.py', 'README.md', 'CHANGELOG.md', 'LICENSE', '.gitignore', 'respire.config.example.json', 'assets', 'skills', 'scripts', 'tests', '.github'])
     verify_zip(data, tag, sha)
     (out / filename).write_bytes(data)
     digest = hashlib.sha256(data).hexdigest()
@@ -112,9 +112,9 @@ Source commit: {sha}
 
 The ZIP contains only committed files from this exact tag/commit; its comment records the SHA. Recovery never packages the current main in place of an older tag.
 
-Install: extract the plugin root to the Hermes plugin directory and follow README's memory-provider setup instructions. The rsrs engine is installed separately with `npm i -g rsrs-cli@latest`.
+Install: extract the plugin root to the Hermes plugin directory and follow README's memory-provider setup instructions. Install, unlock, and start the compatible Runtime with the host service; the plugin vendors its HTTP client.
 
-Verification: CI runs package validation, scoped RPC fixtures, and isolated credential-guard tests. CI tests the workflow revision. Recovery packages the exact existing tag.
+Verification: CI runs package validation, authenticated Runtime HTTP fixtures, and isolated credential-guard tests. CI tests the workflow revision. Recovery packages the exact existing tag.
 
 The original merged source received independent Linux verification of 96 extracted stub assertions and four additional same-spy guard scenarios. That audit found plugin.yaml 0.1.1 versus provider VERSION 0.1.0, subsequently aligned by the contributor in e982040; automated checks require agreement before publication. CI enforces equality without changing application code. The original full real-engine suite, real Hermes contextvars/host concurrency and Windows installed-host integration remain independently unverified. Credential detection remains heuristic.
 

@@ -19,5 +19,5 @@ tar -C "$SRC" \
   -cf - . | tar -C "$DEST" -xf -
 
 echo "installed → $DEST"
-echo "next: hermes memory setup  (choose respire; leave rsrs path empty for auto-detect), then restart Hermes"
+echo "next: hermes memory setup  (choose respire), then restart Hermes"
 echo "verify:   hermes respire status"

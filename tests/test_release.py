@@ -20,7 +20,7 @@ def package(version='0.1.1', comment=SHA, extra=None):
         archive.comment = comment.encode()
         archive.writestr('plugin.yaml','name: respire\nversion: '+version+'\n')
         archive.writestr('__init__.py','VERSION = "'+version+'"\n')
-        for name in ('cli.py','README.md','LICENSE','skills/respire/SKILL.md','respire.config.example.json'):
+        for name in ('cli.py','respire_runtime.py','README.md','LICENSE','skills/respire/SKILL.md','respire.config.example.json'):
             archive.writestr(name,'{}')
         if extra:
             # ZipInfo's constructor normalizes backslashes on Windows. Set the

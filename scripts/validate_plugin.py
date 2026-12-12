@@ -22,7 +22,7 @@ def check(name: str, ok: bool, detail: str = ""):
 
 def main() -> int:
     # 1) 结构
-    for rel in ["__init__.py", "plugin.yaml", "README.md", "cli.py",
+    for rel in ["__init__.py", "respire_runtime.py", "plugin.yaml", "README.md", "cli.py",
                 "skills/respire/SKILL.md", "respire.config.example.json",
                 "scripts/install.sh", "scripts/package.sh", "tests/test_provider.py"]:
         check(f"file {rel}", os.path.isfile(os.path.join(ROOT, rel)))
@@ -57,17 +57,13 @@ def main() -> int:
         check(f"__init__.py VERSION matches plugin.yaml ({version})", False,
               f"__init__.py VERSION={init_ver!r} != plugin.yaml version={version!r}")
 
-    # 3) __init__.py 可编译
-    try:
-        py_compile.compile(os.path.join(ROOT, "__init__.py"), doraise=True)
-        check("__init__.py compiles", True)
-    except Exception as e:
-        check("__init__.py compiles", False, str(e))
-    try:
-        py_compile.compile(os.path.join(ROOT, "cli.py"), doraise=True)
-        check("cli.py compiles", True)
-    except Exception as e:
-        check("cli.py compiles", False, str(e))
+    # 3) Compile every shipped Python module.
+    for name in ("__init__.py", "cli.py", "respire_runtime.py"):
+        try:
+            py_compile.compile(os.path.join(ROOT, name), doraise=True)
+            check(f"{name} compiles", True)
+        except Exception as exc:
+            check(f"{name} compiles", False, str(exc))
 
     # 4) provider 形状（脱离 Hermes 导入——模块自带回退桩）
     sys.path.insert(0, ROOT)
@@ -90,7 +86,7 @@ def main() -> int:
         names = sorted(s["function"]["name"] for s in schemas if isinstance(s, dict))
         check("tool schemas = 3 respire_*", names == ["respire_recall", "respire_remember", "respire_show"], str(names))
         schema_keys = {f["key"] for f in inst.get_config_schema()}
-        check("config schema minimal (rsrs_path)", schema_keys == {"rsrs_path"}, str(schema_keys))
+        check("Runtime needs no binary-path configuration", schema_keys == set(), str(schema_keys))
         # fail-open 抽查：异常参数不得抛
         r = inst.handle_tool_call("respire_recall", {})
         check("handle_tool_call empty args no-raise", isinstance(r, str))
