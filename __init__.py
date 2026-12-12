@@ -358,7 +358,7 @@ def _unwrap_shell_words(words):
         "timeout": ("-s", "--signal", "-k", "--kill-after"),
         "nice": ("-n", "--adjustment"),
         "stdbuf": ("-i", "-o", "-e", "--input", "--output", "--error"),
-        "time": ("-p", "-f", "--format", "-o", "--output"),
+        "time": ("-f", "--format", "-o", "--output"),
         "xargs": ("-I", "-i", "-l", "-n", "-L", "-P", "-R", "-S", "-J", "-d", "-E", "-s", "-a",
                   "--replace", "--max-args", "--max-lines", "--max-procs", "--delimiter", "--eof",
                   "--max-chars", "--arg-file", "--process-slot-var"),
@@ -541,7 +541,8 @@ def guard_memory_tool(tool_name, args, check_parent, check_target=None, provider
             has_xargs = any(w.replace("\\", "/").rsplit("/", 1)[-1].lower() == "xargs"
                             for w in words[:len(words) - len(unwrapped)])
             upstream = " | ".join(raw_segments[:idx])
-            xargs_target_opaque = not re.search(r"https?://", upstream, re.I) and not re.search(r"https?://", dequoted, re.I)
+            xargs_target_opaque = bool(re.search(r"[$`]", upstream)) or (
+                not re.search(r"https?://", upstream, re.I) and not re.search(r"https?://", dequoted, re.I))
             xargs_url = has_xargs and (
                 bool(re.search(r"/v1/(?:memories|diary)\b|15169", upstream, re.I)) or xargs_target_opaque) and (
                 first_exec in {"curl", "wget"} or (
@@ -551,7 +552,7 @@ def guard_memory_tool(tool_name, args, check_parent, check_target=None, provider
                 continue
             scripted = re.search(r"\b(?:python(?:3(?:\.\d+)?)?|node|nodejs|fetch)\b", dequoted, re.I)
             # Only curl flags without an argument can precede a payload flag in a cluster.
-            mutation = any(re.match(r"-[012346aBfgGhiIjJklLMnNOpqRsSvV#:]*[dFT]", word) for word in unwrapped) or re.search(
+            mutation = bool(re.search(r"(?:^|\s)-[012346aBfgGhiIjJklLMnNOpqRsSvV#:]*[dFT]", dequoted)) or re.search(
                 r"\b(?:POST|PUT|PATCH|DELETE)\b|--(?:data[\w-]*|post-data|post-file|json|form|upload-file)\b|"
                 r"(?:^|\s)-[A-Za-z]*X\s*(?:POST|PUT|PATCH|DELETE)\b|"
                 r"-(?:Body|InFile)\b", dequoted, re.I)
