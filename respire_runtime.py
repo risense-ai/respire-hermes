@@ -45,10 +45,11 @@ def contains_secret(value):
 
 
 class RuntimeError(Exception):
-    def __init__(self, code, message, status=None):
+    def __init__(self, code, message, status=None, problem=None):
         super().__init__(message)
         self.code = code
         self.status = status
+        self.problem = problem
 
 
 def _origin(value):
@@ -221,7 +222,24 @@ class RuntimeClient:
             response = connection.getresponse()
             _remaining(deadline)
             if not 200 <= response.status < 300:
-                raise RuntimeError("http_error", "Runtime returned HTTP {}".format(response.status), response.status)
+                problem = None
+                if response.status in (422, 503) and "json" in (response.getheader("Content-Type") or "").lower():
+                    raw = response.read(65536)
+                    if raw:
+                        try:
+                            parsed = json.loads(raw)
+                            if isinstance(parsed, dict):
+                                problem = parsed
+                        except (ValueError, UnicodeError):
+                            problem = None
+                problem_code = problem.get("code") if isinstance(problem, dict) and isinstance(problem.get("code"), str) else ""
+                code = problem_code if (response.status in (422, 503) and problem_code) else "http_error"
+                msg = (
+                    "{} (HTTP {})".format(problem_code, response.status)
+                    if problem_code in ("candidate_review_required", "index_pending")
+                    else "Runtime returned HTTP {}".format(response.status)
+                )
+                raise RuntimeError(code, msg, response.status, problem=problem)
             if response.status == 204:
                 return None
             chunks = []

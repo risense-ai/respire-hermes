@@ -352,6 +352,16 @@ class Versions(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     assert_versions(fixture)
 
+    def test_m18_tools_422_and_query_log_mark(self):
+        import respire_runtime
+        from __init__ import RespireMemoryProvider, RULES
+        for phrase in ('candidate_review_required', 'exact_revision', 'index_pending', '【Cause】', '【Action】', '【Result】', 'respire_query_log_mark'):
+            self.assertIn(phrase, RULES)
+        p = RespireMemoryProvider()
+        names = [t['function']['name'] for t in p.get_tool_schemas()]
+        for expected in ('respire_candidates', 'respire_update', 'respire_merge', 'respire_chain', 'respire_query_log_mark'):
+            self.assertIn(expected, names)
+
 
 if __name__ == "__main__":
     sys.addaudithook(audit)
