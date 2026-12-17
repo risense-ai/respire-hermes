@@ -84,7 +84,10 @@ def main() -> int:
         check("register(ctx) callable", callable(getattr(mod, "register", None)))
         schemas = inst.get_tool_schemas()
         names = sorted(s["function"]["name"] for s in schemas if isinstance(s, dict))
-        check("tool schemas = 3 respire_*", names == ["respire_recall", "respire_remember", "respire_show"], str(names))
+        check("tool schemas = 8 respire_*", names == [
+            "respire_candidates", "respire_chain", "respire_merge", "respire_query_log_mark",
+            "respire_recall", "respire_remember", "respire_show", "respire_update"
+        ], str(names))
         schema_keys = {f["key"] for f in inst.get_config_schema()}
         check("Runtime needs no binary-path configuration", schema_keys == set(), str(schema_keys))
         # fail-open 抽查：异常参数不得抛
