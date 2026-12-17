@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.12
+
+- Migrate Respire memory provider off CLI and `/api/rpc` to direct Runtime `/v1/*` HTTP API (`respire_runtime.py`).
+- Fix empty-body `DELETE /v1/memories/{id}` scope verification in `respire_runtime.py` so deletions do not inject a JSON body.
+
 ## 0.1.11
 
 - Preserve literal Markdown and command examples in quoted heredocs passed to `cat` (issue #12).
