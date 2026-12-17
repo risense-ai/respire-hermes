@@ -1056,10 +1056,13 @@ class RespireMemoryProvider(MemoryProvider):
                         full_ids.append(raw)
                 if matched_null:
                     return "【respire · query-log-mark】Refused: originating recall request_id is null."
-                if len(matched_reqs) > 1:
-                    return "【respire · query-log-mark】Supply explicit request_id when marking memories from multiple recalls."
                 req_id = str(args.get("request_id") or "").strip()
-                if not req_id or req_id in ("last", "current"):
+                if len(matched_reqs) > 1:
+                    if not req_id or req_id in ("last", "current"):
+                        return "【respire · query-log-mark】Supply explicit request_id when marking memories from multiple recalls."
+                    if req_id not in matched_reqs:
+                        return "【respire · query-log-mark】Explicit request_id does not match originating recall."
+                elif not req_id or req_id in ("last", "current"):
                     req_id = next(iter(matched_reqs)) if len(matched_reqs) == 1 else (self._recall_history["last_request_id"] or "")
                 elif len(matched_reqs) == 1 and req_id not in matched_reqs:
                     return "【respire · query-log-mark】Explicit request_id does not match originating recall."
@@ -1121,7 +1124,7 @@ class RespireMemoryProvider(MemoryProvider):
             deadline = time.monotonic() + 7.0
             text = do_recall(Runtime(deadline), q, self._cfg["recall_limit"],
                              self._cfg["recall_threshold"], self._cfg["budget_chars"], bodies=True,
-                             counts=counts, deadline=deadline)
+                             counts=counts, deadline=deadline, history=self._recall_history)
         except (OSError, ValueError, KeyError, TypeError, RuntimeErrorResponse) as exc:
             self._log("prefetch", "failed", type(exc).__name__)
             self._status(session_id, "Recall failed")
