@@ -22,7 +22,7 @@ RuntimeClient = _runtime.RuntimeClient
 RuntimeErrorResponse = _runtime.RuntimeError
 contains_secret = _runtime.contains_secret
 
-VERSION = "0.1.11"
+VERSION = "0.1.12"
 PROVIDER_NAME = "respire"
 
 logger = logging.getLogger("hermes.plugins.respire")

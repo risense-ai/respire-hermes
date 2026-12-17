@@ -383,4 +383,15 @@ check("register 注册技能 respire", ctx1.skills and ctx1.skills[0][0] == "res
 check("name 属性", mod.RespireMemoryProvider().name == "respire")
 
 check("pre_llm_call registered", callable(ctx1.hooks.get("pre_llm_call")))
+import sys as _sys
+_sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import respire_runtime as _rt_mod
+_del_calls = []
+_del_client = _rt_mod.RuntimeClient(url="http://127.0.0.1:15169", token="t")
+_del_h = {"status": "ready", "store_ready": True, "workspace_mode": "normal", "account_id": "a1", "instance_id": "i1", "generation": 1, "capabilities": []}
+_del_client.health_info = _del_h
+_del_client.health = lambda: _del_h
+_del_client._send = lambda url, path, method="GET", body=None, timeout=1000, owner_token=None, proof=None: (_del_h if path == "/v1/health" else _del_calls.append((method, path, body)) or None)
+_del_client.request("DELETE", "/v1/memories/00000000-0000-0000-0000-000000000001")
+check("empty DELETE sends no body after scope check", _del_calls == [("DELETE", "/v1/memories/00000000-0000-0000-0000-000000000001", None)])
 print("Provider registration and write guard checks passed.")

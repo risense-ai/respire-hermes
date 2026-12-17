@@ -273,18 +273,22 @@ class RuntimeClient:
         write = method != "GET"
         unscoped_tier = UNSCOPED_POSTS.get(route) if method == "POST" else None
         if write and unscoped_tier is None:
-            if not isinstance(body, dict):
-                raise RuntimeError("scope_unavailable", "Guarded write body must be an object")
-            submitted = {}
-            if "expected_scope" in body:
-                submitted = body["expected_scope"]
-                if not isinstance(submitted, dict):
-                    raise RuntimeError("scope_unavailable", "Expected scope must be an object")
-            pinned = _scope(dict(self.health_info, **(self.expected_scope or {})))
-            expected = _scope(dict(pinned, **submitted))
-            _same_scope(pinned, expected)
-            _same_scope(expected, _scope(self.health()))
-            body = dict(body, expected_scope=expected)
+            if method == "DELETE" and body is None:
+                pinned = _scope(dict(self.health_info, **(self.expected_scope or {})))
+                _same_scope(pinned, _scope(self.health()))
+            else:
+                if not isinstance(body, dict):
+                    raise RuntimeError("scope_unavailable", "Guarded write body must be an object")
+                submitted = {}
+                if "expected_scope" in body:
+                    submitted = body["expected_scope"]
+                    if not isinstance(submitted, dict):
+                        raise RuntimeError("scope_unavailable", "Expected scope must be an object")
+                pinned = _scope(dict(self.health_info, **(self.expected_scope or {})))
+                expected = _scope(dict(pinned, **submitted))
+                _same_scope(pinned, expected)
+                _same_scope(expected, _scope(self.health()))
+                body = dict(body, expected_scope=expected)
         tier = "health" if route == "/v1/health" else unscoped_tier or ("write" if write else "recall")
         timeout = self.timeouts[tier]
         if deadline is not None:
