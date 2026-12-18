@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.13
+
+- Upgrade to M18 Runtime tools, 422/503 ProblemDetails handling, and English SSOT (#17).
+
 ## 0.1.12
 
 - Migrate Respire memory provider off CLI and `/api/rpc` to direct Runtime `/v1/*` HTTP API (`respire_runtime.py`).
